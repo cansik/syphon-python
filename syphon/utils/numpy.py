@@ -3,7 +3,11 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from syphon.utils.raw import copy_bytes_to_mtl_texture, copy_mtl_texture_to_buffer
+from syphon.utils.raw import (
+    copy_bytes_to_mtl_texture,
+    copy_mtl_texture_to_buffer,
+    copy_mtl_texture_to_bytes,  # noqa: F401 - Preserve the 0.2.0 import path.
+)
 
 
 def copy_image_to_mtl_texture(image: np.ndarray, texture: Any) -> None:

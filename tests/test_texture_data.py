@@ -90,6 +90,13 @@ def test_upload_preserves_raw_format_and_oversized_buffer_support(pixel_format):
     assert texture.data == data[:24]
 
 
+def test_numpy_module_exports_raw_bytes_readback():
+    pytest.importorskip("numpy")
+    from syphon.utils.numpy import copy_mtl_texture_to_bytes as numpy_module_readback
+
+    assert numpy_module_readback is copy_mtl_texture_to_bytes
+
+
 def test_numpy_roundtrip_handles_noncontiguous_arrays():
     np = pytest.importorskip("numpy")
     from syphon.utils.numpy import copy_image_to_mtl_texture, copy_mtl_texture_to_image
