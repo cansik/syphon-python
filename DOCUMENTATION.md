@@ -231,6 +231,8 @@ data = copy_mtl_texture_to_bytes(texture)  # returns bytes
 
 For repeated reads, `copy_mtl_texture_to_buffer(texture, buffer)` fills a writable, contiguous buffer
 of exactly `texture.width() * texture.height() * 4` bytes. Pixels retain the texture's channel order.
+Before reading a GPU-written `MTLStorageModeManaged` texture into bytes or NumPy, encode
+`synchronizeResource_(texture)` on a blit command encoder and wait for that command buffer to complete.
 
 ### Numpy
 If you are working with [Numpy](https://numpy.org/) arrays, the `syphon.utils.numpy` package contains helper methods for reading and writing numpy images to and from [MTLTexture](https://developer.apple.com/documentation/metal/mtltexture).

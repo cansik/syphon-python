@@ -68,8 +68,9 @@ def copy_bytes_to_mtl_texture(data: bytes | bytearray | memoryview, texture: Any
 def copy_mtl_texture_to_buffer(texture: Any, buffer: _WritableBuffer) -> _WritableBuffer:
     """Read RGBA8/BGRA8 pixels into a writable contiguous buffer and return it.
 
-    Supply exactly width * height * 4 bytes. Finish GPU writes before reading;
-    this helper does not synchronize the GPU or convert channel order.
+    Supply exactly width * height * 4 bytes. Wait for GPU writes before reading.
+    For a GPU-written MTLStorageModeManaged texture, first encode synchronizeResource_(texture)
+    on a blit command encoder and wait for that command buffer to complete.
     """
     width, height, row, size = _read_layout(texture)
     view = _byte_view(buffer, writable=True)
