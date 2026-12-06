@@ -65,10 +65,9 @@ mtl_command_queue = mtl_device.newCommandQueue()
 server = syphon.SyphonMetalServer("Demo", device=mtl_device, command_queue=mtl_command_queue)
 ```
 
-When an application already renders with Metal, rendering and publishing can share a command buffer.
-This keeps the work on the GPU and lets the application control when it is submitted. Publishing
-normally waits for GPU completion, so the CPU can safely update the texture for the next frame.
-To overlap image preparation with publishing, use `auto_commit=False` and submit the buffer yourself:
+By default, `publish_frame_texture()` waits until the GPU finishes using the texture and raises
+`RuntimeError` if Metal reports a command buffer error. To submit the frame yourself, pass your
+command buffer and set `auto_commit=False`.
 
 ```python
 buffer = server.command_queue.commandBuffer()
@@ -83,7 +82,7 @@ buffer.commit()
 buffer.waitUntilCompleted()
 ```
 
-Before the CPU overwrites a texture submitted asynchronously, call `buffer.waitUntilCompleted()`.
+With manual submission, check `buffer.error()` after completion to detect GPU errors.
 The [asynchronous publishing example](https://github.com/cansik/syphon-python/blob/main/examples/MetalServerAsyncExample.py) alternates between two
 textures and waits only when reusing one, allowing image preparation and GPU work to overlap.
 

@@ -29,7 +29,8 @@ def test_metal_command_buffer_ownership(external_buffer, auto_commit):
     server = SyphonMetalServer.__new__(SyphonMetalServer)
     server.context = Mock()
     server.command_queue = Mock()
-    buffer = Mock() if external_buffer else None
+    server.command_queue.commandBuffer.return_value.error.return_value = None
+    buffer = Mock(error=Mock(return_value=None)) if external_buffer else None
     texture = SimpleNamespace(width=lambda: 16, height=lambda: 8)
     assert (
         server.publish_frame_texture(
@@ -52,7 +53,7 @@ def test_metal_command_buffer_ownership(external_buffer, auto_commit):
     assert tuple(args[2].origin) == (1, 2)
     assert tuple(args[2].size) == (3, 4)
     assert args[3] is True
-    assert buffer.method_calls == ([call.commit(), call.waitUntilCompleted()] if auto_commit else [])
+    assert buffer.method_calls == ([call.commit(), call.waitUntilCompleted(), call.error()] if auto_commit else [])
 
 
 def test_metal_submission_default_waits_for_completion_and_returns_none():
@@ -60,9 +61,10 @@ def test_metal_submission_default_waits_for_completion_and_returns_none():
     server.context = Mock()
     server.command_queue = Mock()
     texture = SimpleNamespace(width=lambda: 16, height=lambda: 8)
-    assert server.publish_frame_texture(texture) is None
     buffer = server.command_queue.commandBuffer.return_value
-    assert buffer.method_calls == [call.commit(), call.waitUntilCompleted()]
+    buffer.error.return_value = None
+    assert server.publish_frame_texture(texture) is None
+    assert buffer.method_calls == [call.commit(), call.waitUntilCompleted(), call.error()]
 
 
 def test_manual_submission_requires_an_external_buffer():
@@ -73,6 +75,16 @@ def test_manual_submission_requires_an_external_buffer():
         server.publish_frame_texture(Mock(), auto_commit=False)
     server.command_queue.commandBuffer.assert_not_called()
     server.context.publishFrameTexture_onCommandBuffer_imageRegion_flipped_.assert_not_called()
+
+
+def test_metal_reports_command_buffer_error_after_completion():
+    server = SyphonMetalServer.__new__(SyphonMetalServer)
+    server.context = Mock()
+    buffer = Mock()
+    buffer.error.return_value = "GPU timeout"
+    with pytest.raises(RuntimeError, match="GPU timeout"):
+        server.publish_frame_texture(Mock(), size=(16, 8), command_buffer=buffer)
+    assert buffer.method_calls == [call.commit(), call.waitUntilCompleted(), call.error()]
 
 
 def test_metal_rejects_missing_command_buffer():

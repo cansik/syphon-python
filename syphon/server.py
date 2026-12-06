@@ -220,7 +220,8 @@ class SyphonMetalServer(BaseSyphonServer):
         By default, publishing waits for GPU completion so the CPU can safely reuse
         the texture after this method returns. With auto_commit=False, pass a
         command_buffer and commit it yourself. Call waitUntilCompleted() before
-        overwriting its texture from the CPU.
+        overwriting its texture from the CPU. Automatic submission raises RuntimeError
+        if Metal reports a command buffer error.
         """
         if not auto_commit and command_buffer is None:
             raise ValueError("auto_commit=False requires a command_buffer")
@@ -243,6 +244,9 @@ class SyphonMetalServer(BaseSyphonServer):
         if auto_commit:
             command_buffer.commit()
             command_buffer.waitUntilCompleted()
+            error = command_buffer.error()
+            if error is not None:
+                raise RuntimeError(f"Metal command buffer failed: {error}")
 
     def publish(self):
         """
