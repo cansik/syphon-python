@@ -1,10 +1,4 @@
-"""Measure the installed library; save and compare runs from different revisions.
-
-Run from a development checkout with the NumPy extra. Results are local development
-artifacts, not timing assertions. Host measurements isolate Python buffer handling;
-Metal measurements include real texture transfers. No historical implementations are
-embedded, so this script can also run against an earlier installation of the library.
-"""
+"""Benchmark texture transfers, publishing, and server discovery across library versions."""
 
 import argparse
 import gc
@@ -132,6 +126,12 @@ def metal_cases(device, image, settings, skipped) -> list[dict]:
                     raise RuntimeError(str(buffer.error()))
             pending.clear()
 
+        def drain_queue():
+            # Earlier versions can return while default publishes are still in flight.
+            fence = server.command_queue.commandBuffer()
+            fence.commit()
+            fence.waitUntilCompleted()
+
         publish(complete=True)
         output = server.new_frame_image
         if output.storageMode() == Metal.MTLStorageModeManaged:
@@ -143,6 +143,11 @@ def metal_cases(device, image, settings, skipped) -> list[dict]:
             buffer.waitUntilCompleted()
         expected = image[:, :, [2, 1, 0, 3]].tobytes()
         assert raw.copy_mtl_texture_to_bytes(output) == expected
+        rows.append(
+            measure(
+                "metal/publish-default", lambda: server.publish_frame_texture(texture), finish=drain_queue, **settings
+            )
+        )
         rows.append(measure("metal/publish-complete", lambda: publish(complete=True), **settings))
         rows.append(
             measure("metal/publish-async-submission", lambda: publish(manual_submit=True), finish=finish, **settings)
@@ -236,7 +241,7 @@ def compare_reports(current: dict, previous: dict) -> tuple[list[dict], list[str
     warnings = [
         f"Environment differs: {key} ({previous['environment'].get(key)!r} -> {value!r})"
         for key, value in current["environment"].items()
-        if previous["environment"].get(key) != value
+        if key in previous["environment"] and previous["environment"][key] != value
     ]
     comparisons = []
     for row in current["results"]:
@@ -263,6 +268,9 @@ def main(argv=None) -> int:
     parser.add_argument("--backend", choices=("host", "metal", "all"), default="all")
     parser.add_argument("--opengl", action="store_true")
     parser.add_argument("--discovery", action="store_true", help="Include the default discovery wait (several seconds)")
+    parser.add_argument(
+        "--include-environment", action="store_true", help="Record OS, CPU architecture, GPU and runtime versions"
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--compare", type=Path, help="Compare with a locally saved run")
     args = parser.parse_args(argv)
@@ -299,7 +307,9 @@ def main(argv=None) -> int:
                 "python": platform.python_version(),
                 "numpy": np.__version__,
                 "device": None if device is None else str(device.name()),
-            },
+            }
+            if args.include_environment
+            else {},
             "width": args.width,
             "height": args.height,
             "results": rows,

@@ -45,15 +45,18 @@ def test_saved_host_run_and_comparison(tmp_path):
     result = run_benchmark(tmp_path, "--output", str(before))
     assert result.returncode == 0, result.stderr
     baseline = json.loads(before.read_text())
-    assert baseline["environment"]["device"] is None
+    assert baseline["environment"] == {}
     assert (baseline["width"], baseline["height"]) == (8, 4)
     assert {row["name"] for row in baseline["results"]} == {"host/upload", "host/download", "host/download-reuse"}
     for row in baseline["results"]:
         assert math.isfinite(row["ms"]) and row["ms"] > 0
         assert row["peak_mib"] >= 0
         assert len(row["samples_ms"]) == 2
+    baseline["environment"] = {"device": "private-device"}
+    before.write_text(json.dumps(baseline))
     result = run_benchmark(tmp_path, "--compare", str(before), "--output", str(after))
     assert result.returncode == 0, result.stderr
+    assert "private-device" not in after.read_text() + result.stdout
     report = json.loads(after.read_text())
     assert report["comparison_warnings"] == []
     assert len(report["comparison"]) == 3
@@ -70,6 +73,7 @@ def test_metal_run_separates_async_submission_from_completion(tmp_path):
     result = run_benchmark(tmp_path, "--backend", "metal", "--output", str(path))
     assert result.returncode == 0, result.stderr
     rows = {row["name"] for row in json.loads(path.read_text())["results"]}
+    assert "metal/publish-default" in rows
     assert "metal/publish-complete" in rows
     assert "metal/publish-async-submission" in rows
     assert "metal/publish-submission" not in rows

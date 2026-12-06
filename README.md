@@ -187,9 +187,6 @@ uv run --extra numpy python -m scripts.benchmark --output benchmark-results/befo
 uv run --extra numpy python -m scripts.benchmark --compare benchmark-results/before.json --output benchmark-results/after.json
 ```
 
-Results stay local. The benchmark tool is available in the repository, but is not included in release packages.
-Use `--help` for backend and image-size options.
-
 ### Generate Documentation
 
 ```bash
