@@ -1,5 +1,6 @@
 """Discovery helpers are opt-in; existing property reads continue processing events."""
 
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
@@ -34,6 +35,15 @@ def test_existing_property_still_processes_events(directory):
 def test_wait_returns_existing_server_without_pumping(directory):
     snapshots(directory, [[{"SyphonServerDescriptionNameKey": "Camera"}]])
     assert directory.wait_for_server(timeout=0).name == "Camera"
+    directory.update_run_loop.assert_not_called()
+
+
+def test_wait_rejects_worker_thread_before_polling(directory):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(directory.wait_for_server)
+        with pytest.raises(RuntimeError, match="main thread"):
+            result.result()
+    directory._syphonServerDirectoryObjC.sharedDirectory.assert_not_called()
     directory.update_run_loop.assert_not_called()
 
 

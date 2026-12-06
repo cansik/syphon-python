@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Any, Callable, List, Optional
 
 import objc
-from Cocoa import NSDate, NSDefaultRunLoopMode, NSImage, NSRunLoop
+from Cocoa import NSDate, NSDefaultRunLoopMode, NSImage, NSRunLoop, NSThread
 
 
 class SyphonServerNotification(Enum):
@@ -162,9 +162,12 @@ class SyphonServerDirectory:
 
         Return the first match, or None. Filters match either name or app_name, like
         servers_matching_name(); omitting both filters accepts any server.
+        Raises RuntimeError when called outside the main thread.
         """
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("timeout must be a finite nonnegative number")
+        if not NSThread.isMainThread():
+            raise RuntimeError("wait_for_server() must run on the main thread")
         deadline = time.monotonic() + timeout
         while True:
             for server in self.server_snapshot:

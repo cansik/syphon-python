@@ -120,7 +120,7 @@ for server in servers:
 
 Reading `directory.servers` also processes Cocoa discovery events and can wait. Applications that
 already process those events can use `directory.server_snapshot` to read the current list immediately.
-For scripts that need to connect before starting their receive loop, `directory.wait_for_server(timeout=5)`
+On the main thread, `directory.wait_for_server(timeout=5)`
 processes events until a server is found, returning its description or `None` on timeout.
 
 It is also possible to listen for events when a server changes its status. However, it is important to update the NSRunLoop to receive messages. This can be done by repeatedly calling `directory.update_run_loop()`.
