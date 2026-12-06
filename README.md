@@ -62,14 +62,14 @@ with syphon.SyphonMetalServer("Demo") as server, syphon.SyphonServerDirectory() 
     # create a texture on the server's Metal device
     texture = create_mtl_texture(server.device, 512, 512)
 
-    # create an opaque red RGBA image
     texture_data = np.zeros((512, 512, 4), dtype=np.uint8)
-    texture_data[:, :, 0] = 255  # fill red
-    texture_data[:, :, 3] = 255  # fill alpha
+    texture_data[:, :, 3] = 255  # opaque alpha channel
+    frame_number = 0
 
     try:
         while True:
-            # copy the current image onto the texture and publish it
+            texture_data[:, :, 0] = frame_number % 256  # red
+            frame_number += 1
             copy_image_to_mtl_texture(texture_data, texture)
             server.publish_frame_texture(texture)
 
