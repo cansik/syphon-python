@@ -159,7 +159,7 @@ def test_numpy_preserves_existing_serialization_for_other_arrays(kind):
     assert texture.data == image.tobytes()[:24]
 
 
-def test_numpy_read_reuses_output_and_default_is_writable():
+def test_numpy_read_reuses_output_and_default_is_readonly():
     np = pytest.importorskip("numpy")
     from syphon.utils.numpy import copy_mtl_texture_to_image
 
@@ -168,7 +168,9 @@ def test_numpy_read_reuses_output_and_default_is_writable():
     assert copy_mtl_texture_to_image(texture, out=out) is out
     np.testing.assert_array_equal(out.reshape(-1), np.arange(24))
     result = copy_mtl_texture_to_image(texture)
-    assert result.flags.writeable
+    assert out.flags.writeable
+    with pytest.raises(ValueError):
+        result[0, 0, 0] = 0
     texture.data = bytes(reversed(range(24)))
     copy_mtl_texture_to_image(texture, out=out)
     assert out.tobytes() == texture.data

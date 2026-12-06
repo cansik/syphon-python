@@ -35,12 +35,13 @@ def copy_mtl_texture_to_image(texture: Any, out: NDArray[np.uint8] | None = None
     - out (NDArray[np.uint8], optional): Reusable writable C-contiguous array matching the texture dimensions.
 
     Returns:
-    - NDArray[np.uint8]: The supplied out array, or a newly allocated writable image of shape (height, width, 4).
+    - NDArray[np.uint8]: The supplied out array, or a newly allocated read-only image of shape (height, width, 4).
     """
     shape = (texture.height(), texture.width(), 4)
-    if out is None:
-        out = np.empty(shape, dtype=np.uint8)
-    elif out.dtype != np.uint8 or out.shape != shape:
+    image = np.empty(shape, dtype=np.uint8) if out is None else out
+    if image.dtype != np.uint8 or image.shape != shape:
         raise ValueError("Output must have dtype uint8 and shape (texture.height(), texture.width(), 4)")
-    copy_mtl_texture_to_buffer(texture, memoryview(out))
-    return out
+    copy_mtl_texture_to_buffer(texture, memoryview(image))
+    if out is None:
+        image.flags.writeable = False
+    return image

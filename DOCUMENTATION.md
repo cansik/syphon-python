@@ -264,16 +264,14 @@ texture = ...  # MLTTexture object
 texture_data = copy_mtl_texture_to_image(texture)  # returns numpy array
 ```
 
-For video receivers, the same output array can be reused while the frame dimensions stay unchanged:
+The default readback is a read-only snapshot. To reuse a writable array, pass it as `out`.
 
 ```python
 image = np.empty((texture.height(), texture.width(), 4), dtype=np.uint8)
 copy_mtl_texture_to_image(texture, out=image)
 ```
 
-Allocate a new array if the sender changes dimensions. Reusing `image` replaces its previous pixels;
-copy it when an earlier frame needs to be kept. On upload, contiguous `uint8` arrays can avoid an
-extra copy, while strided images are packed automatically. An unchanged image only needs to be uploaded once.
+Copy the array to keep an earlier frame. Allocate a new array if the sender changes dimensions.
 
 ## Python Binding
 As described in the [Objective-C to Python](#objective-c-to-python) chapter, the syphon-python library is based on the [PyObjC](https://pyobjc.readthedocs.io/en/latest/) Python to Objective-C bridge. This means that there is no intermediate wrapper between Python and Objective-C, and it is possible to access and call Objective-C objects directly from Python. This can be useful if a method of the original Syphon framework has not yet been exposed by the wrapper.
