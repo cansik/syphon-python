@@ -24,8 +24,7 @@ def test_region_and_size_defaults(region, size, expected):
     assert server._prepare_region_and_size(texture, region, size) == expected
 
 
-@pytest.mark.parametrize("external_buffer", [False, True])
-@pytest.mark.parametrize("auto_commit", [False, True])
+@pytest.mark.parametrize("external_buffer,auto_commit", [(False, True), (True, True), (True, False)])
 def test_metal_command_buffer_ownership(external_buffer, auto_commit):
     server = SyphonMetalServer.__new__(SyphonMetalServer)
     server.context = Mock()
@@ -64,6 +63,16 @@ def test_metal_submission_default_waits_for_completion_and_returns_none():
     assert server.publish_frame_texture(texture) is None
     buffer = server.command_queue.commandBuffer.return_value
     assert buffer.method_calls == [call.commit(), call.waitUntilCompleted()]
+
+
+def test_manual_submission_requires_an_external_buffer():
+    server = SyphonMetalServer.__new__(SyphonMetalServer)
+    server.context = Mock()
+    server.command_queue = Mock()
+    with pytest.raises(ValueError, match="auto_commit=False requires a command_buffer"):
+        server.publish_frame_texture(Mock(), auto_commit=False)
+    server.command_queue.commandBuffer.assert_not_called()
+    server.context.publishFrameTexture_onCommandBuffer_imageRegion_flipped_.assert_not_called()
 
 
 def test_metal_rejects_missing_command_buffer():

@@ -222,6 +222,9 @@ class SyphonMetalServer(BaseSyphonServer):
         command_buffer and commit it yourself. Call waitUntilCompleted() before
         overwriting its texture from the CPU.
         """
+        if not auto_commit and command_buffer is None:
+            raise ValueError("auto_commit=False requires a command_buffer")
+
         # create ns-region
         region, _ = self._prepare_region_and_size(texture, region, size)
         ns_region = Cocoa.NSRect((region[0], region[1]), (region[2], region[3]))
