@@ -229,9 +229,8 @@ texture = ...  # MLTTexture object
 data = copy_mtl_texture_to_bytes(texture)  # returns bytes
 ```
 
-For repeated reads, `copy_mtl_texture_to_buffer(texture, buffer)` fills a reusable `bytearray` or
-`memoryview` instead of allocating an immutable copy. Pixel data follows the texture's channel order;
-uploads do not convert colors.
+For repeated reads, `copy_mtl_texture_to_buffer(texture, buffer)` fills a writable, contiguous buffer
+of exactly `texture.width() * texture.height() * 4` bytes. Pixels retain the texture's channel order.
 
 ### Numpy
 If you are working with [Numpy](https://numpy.org/) arrays, the `syphon.utils.numpy` package contains helper methods for reading and writing numpy images to and from [MTLTexture](https://developer.apple.com/documentation/metal/mtltexture).

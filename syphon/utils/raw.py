@@ -94,14 +94,15 @@ def copy_mtl_texture_to_bytes(texture: Any, buffer: Optional[Any] = None) -> byt
 
     Raises:
     - Exception: If the pixel format of the texture is not MTLPixelFormatBGRA8Unorm or MTLPixelFormatRGBA8Unorm.
-    - Exception: If the provided buffer is not big enough.
+    - Exception: If the buffer size differs from width * height * 4 bytes.
     """
     _, _, _, bytes_per_image = _read_layout(texture)
     if buffer is None:
         buffer = bytearray(bytes_per_image)
 
-    if len(buffer) != bytes_per_image:
-        raise Exception(f"Buffer is not big enough (expected: {bytes_per_image}, actual: {len(buffer)})")
+    view = _byte_view(buffer, writable=True)
+    if view.nbytes != bytes_per_image:
+        raise Exception(f"Incorrect buffer size (expected: {bytes_per_image}, actual: {view.nbytes})")
 
-    copy_mtl_texture_to_buffer(texture, memoryview(buffer))
-    return bytes(_byte_view(buffer))
+    copy_mtl_texture_to_buffer(texture, view)
+    return bytes(view)

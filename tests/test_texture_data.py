@@ -51,6 +51,15 @@ def test_raw_pixels_and_reusable_buffer(pixel_format):
     assert buffer.raw == data
 
 
+@pytest.mark.parametrize("fmt,shape", [("B", (2, 3, 4)), ("I", (6,))])
+def test_bytes_readback_accepts_exact_size_in_bytes(fmt, shape):
+    texture = MemoryTexture()
+    storage = bytearray(24)
+    buffer = memoryview(storage).cast(fmt, shape)
+    assert copy_mtl_texture_to_bytes(texture, buffer) == texture.data
+    assert storage == texture.data
+
+
 def test_unsupported_pixel_format():
     with pytest.raises(Exception, match="pixel format") as error:
         copy_mtl_texture_to_bytes(MemoryTexture(pixel_format=Metal.MTLPixelFormatR8Unorm))
