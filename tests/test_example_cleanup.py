@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, Mock
 
+import Metal
 import pytest
 
 import syphon
@@ -80,6 +81,7 @@ def test_async_example_synchronizes_texture_reuse_and_drains_on_exit(monkeypatch
     textures = [object(), object()]
     buffers = [Mock() for _ in range(3)]
     for index, buffer in enumerate(buffers):
+        buffer.status.return_value = Metal.MTLCommandBufferStatusCommitted
         buffer.error.return_value = None
         buffer.commit.side_effect = lambda index=index: events.append(("commit", index))
         buffer.waitUntilCompleted.side_effect = lambda index=index: events.append(("wait", index))
@@ -128,6 +130,30 @@ def test_async_example_synchronizes_texture_reuse_and_drains_on_exit(monkeypatch
     assert events == expected + [("wait", 1)]
     server.__exit__.assert_called_once()
     directory.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+def test_async_example_interrupt_during_commit(monkeypatch, submitted):
+    server, directory = MagicMock(), MagicMock()
+    server.__enter__.return_value = server
+    directory.__enter__.return_value = directory
+    buffer = server.command_queue.commandBuffer.return_value
+    buffer.commit.side_effect = KeyboardInterrupt
+    buffer.status.return_value = (
+        Metal.MTLCommandBufferStatusCommitted if submitted else Metal.MTLCommandBufferStatusNotEnqueued
+    )
+    buffer.error.return_value = None
+    monkeypatch.setattr(syphon, "SyphonMetalServer", lambda _: server)
+    monkeypatch.setattr(syphon, "SyphonServerDirectory", lambda: directory)
+    main = runpy.run_path(str(EXAMPLES / "MetalServerAsyncExample.py"))["main"]
+    main.__globals__["create_mtl_texture"] = Mock()
+    main.__globals__["copy_bytes_to_mtl_texture"] = Mock()
+
+    with pytest.raises(KeyboardInterrupt):
+        main()
+
+    assert buffer.waitUntilCompleted.call_count == int(submitted)
+    server.__exit__.assert_called_once()
 
 
 def test_opengl_server_cleans_up_after_drawing_failure(monkeypatch):

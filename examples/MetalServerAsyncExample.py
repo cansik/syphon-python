@@ -2,6 +2,8 @@
 
 import time
 
+import Metal
+
 import syphon
 from syphon.utils.raw import copy_bytes_to_mtl_texture, create_mtl_texture
 
@@ -43,8 +45,8 @@ def main():
                 # Keep the command buffer so we can synchronize this texture's reuse.
                 buffer = server.command_queue.commandBuffer()
                 server.publish_frame_texture(textures[slot], command_buffer=buffer, auto_commit=False)
-                buffer.commit()
                 pending[slot] = buffer
+                buffer.commit()
                 slot = (slot + 1) % len(textures)
 
                 directory.update_run_loop()
@@ -54,7 +56,7 @@ def main():
             # Finish outstanding work before releasing textures and stopping the server.
             errors = []
             for buffer in pending:
-                if buffer is not None:
+                if buffer is not None and buffer.status() >= Metal.MTLCommandBufferStatusCommitted:
                     error = wait_for_publish(buffer)
                     if error is not None:
                         errors.append(str(error))
