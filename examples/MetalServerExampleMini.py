@@ -13,19 +13,22 @@ def main():
     with syphon.SyphonMetalServer("Demo") as server, syphon.SyphonServerDirectory() as directory:
         directory.run_loop_interval = 0.001
 
-        # Create a Metal texture and an opaque red NumPy image.
         texture = create_mtl_texture(server.device, 512, 512)
+
         data = np.zeros((512, 512, 4), dtype=np.uint8)
-        data[:, :, 0] = 255  # red
-        data[:, :, 3] = 255  # alpha
+        data[:, :, 3] = 255  # opaque alpha channel
+        frame_number = 0
+
         print("publishing... (Ctrl+C to stop)")
         while True:
-            # Copy the image onto the texture and publish it.
+            data[:, :, 0] = frame_number % 256  # red
+            frame_number += 1
             copy_image_to_mtl_texture(data, texture)
             server.publish_frame_texture(texture)
 
             # Process discovery requests even though there is no window.
             directory.update_run_loop()
+
             time.sleep(1 / 60)
 
 

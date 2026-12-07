@@ -39,7 +39,7 @@ texture = ...  # MTLTexture or glTexture
 server.publish_frame_texture(texture)
 ```
 
-The `syphon.server.BaseSyphonServer.publish_frame_texture()` contains a flag called `flip` to flip the texture horizontally. This can be set to `True` if the image is upside down on the receiver side.
+The `syphon.server.BaseSyphonServer.publish_frame_texture()` contains a flag called `is_flipped` to flip the texture vertically. This can be set to `True` if the image is upside down on the receiver side.
 
 It is also possible to check if a server has connected clients with the `has_clients` property.
 
@@ -64,6 +64,27 @@ server = syphon.SyphonMetalServer("Demo", device=mtl_device)
 mtl_command_queue = mtl_device.newCommandQueue()
 server = syphon.SyphonMetalServer("Demo", device=mtl_device, command_queue=mtl_command_queue)
 ```
+
+By default, `publish_frame_texture()` waits until the GPU finishes using the texture and raises
+`RuntimeError` if Metal reports a command buffer error. To submit the frame yourself, pass your
+command buffer and set `auto_commit=False`.
+
+```python
+buffer = server.command_queue.commandBuffer()
+...  # encode rendering commands into buffer
+
+server.publish_frame_texture(texture, command_buffer=buffer, auto_commit=False)
+buffer.commit()
+
+...  # prepare other work while the GPU runs
+
+# wait before overwriting this texture from the CPU
+buffer.waitUntilCompleted()
+```
+
+With manual submission, check `buffer.error()` after completion to detect GPU errors.
+The [asynchronous publishing example](https://github.com/cansik/syphon-python/blob/main/examples/MetalServerAsyncExample.py) alternates between two
+textures and waits only when reusing one, allowing image preparation and GPU work to overlap.
 
 ### OpenGL Server
 Install `syphon-python[opengl]` to enable OpenGL support. Metal usage does not require this extra.
@@ -96,6 +117,11 @@ servers = directory.servers
 for server in servers:
     print(f"{server.app_name} ({server.uuid})")
 ```
+
+Reading `directory.servers` also processes Cocoa discovery events and can wait. Applications that
+already process those events can use `directory.server_snapshot` to read the current list immediately.
+On the main thread, `directory.wait_for_server(timeout=5)`
+processes events until a server is found, returning its description or `None` on timeout.
 
 It is also possible to listen for events when a server changes its status. However, it is important to update the NSRunLoop to receive messages. This can be done by repeatedly calling `directory.update_run_loop()`.
 
@@ -203,6 +229,11 @@ texture = ...  # MLTTexture object
 data = copy_mtl_texture_to_bytes(texture)  # returns bytes
 ```
 
+For repeated reads, `copy_mtl_texture_to_buffer(texture, buffer)` fills a writable, contiguous buffer
+of exactly `texture.width() * texture.height() * 4` bytes. Pixels retain the texture's channel order.
+Before reading a GPU-written `MTLStorageModeManaged` texture into bytes or NumPy, encode
+`synchronizeResource_(texture)` on a blit command encoder and wait for that command buffer to complete.
+
 ### Numpy
 If you are working with [Numpy](https://numpy.org/) arrays, the `syphon.utils.numpy` package contains helper methods for reading and writing numpy images to and from [MTLTexture](https://developer.apple.com/documentation/metal/mtltexture).
 
@@ -233,6 +264,15 @@ texture = ...  # MLTTexture object
 
 texture_data = copy_mtl_texture_to_image(texture)  # returns numpy array
 ```
+
+The default readback is a read-only snapshot. To reuse a writable array, pass it as `out`.
+
+```python
+image = np.empty((texture.height(), texture.width(), 4), dtype=np.uint8)
+copy_mtl_texture_to_image(texture, out=image)
+```
+
+Copy the array to keep an earlier frame. Allocate a new array if the sender changes dimensions.
 
 ## Python Binding
 As described in the [Objective-C to Python](#objective-c-to-python) chapter, the syphon-python library is based on the [PyObjC](https://pyobjc.readthedocs.io/en/latest/) Python to Objective-C bridge. This means that there is no intermediate wrapper between Python and Objective-C, and it is possible to access and call Objective-C objects directly from Python. This can be useful if a method of the original Syphon framework has not yet been exposed by the wrapper.
