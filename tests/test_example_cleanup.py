@@ -74,12 +74,13 @@ def test_minimal_image_example_uploads_every_frame(monkeypatch):
     server.__exit__.assert_called_once()
 
 
-@pytest.mark.parametrize("upload_error", [False, True])
-def test_async_example_synchronizes_texture_reuse_and_drains_on_exit(monkeypatch, upload_error):
+@pytest.mark.parametrize("failure", [None, "upload", "reuse", "drain"])
+def test_async_example_synchronizes_texture_reuse_and_drains_on_exit(monkeypatch, failure):
     events = []
     textures = [object(), object()]
     buffers = [Mock() for _ in range(3)]
     for index, buffer in enumerate(buffers):
+        buffer.error.return_value = None
         buffer.commit.side_effect = lambda index=index: events.append(("commit", index))
         buffer.waitUntilCompleted.side_effect = lambda index=index: events.append(("wait", index))
 
@@ -94,8 +95,11 @@ def test_async_example_synchronizes_texture_reuse_and_drains_on_exit(monkeypatch
     namespace["main"].__globals__["create_mtl_texture"] = Mock(side_effect=textures)
     namespace["main"].__globals__["time"] = Mock(monotonic=Mock(return_value=0))
 
+    if failure in ("reuse", "drain"):
+        buffers[0 if failure == "reuse" else 2].error.return_value = "GPU timeout"
+
     def upload(pixels, texture):
-        if upload_error and events.count(("upload", 0)) == 1 and texture is textures[0]:
+        if failure == "upload" and events.count(("upload", 0)) == 1 and texture is textures[0]:
             raise RuntimeError("Upload failed")
         events.append(("upload", textures.index(texture)))
 
@@ -106,7 +110,8 @@ def test_async_example_synchronizes_texture_reuse_and_drains_on_exit(monkeypatch
     namespace["main"].__globals__["copy_bytes_to_mtl_texture"] = upload
     server.publish_frame_texture.side_effect = publish
 
-    with pytest.raises(RuntimeError if upload_error else KeyboardInterrupt):
+    message = {"upload": "Upload failed", "reuse": "GPU timeout", "drain": "GPU timeout"}.get(failure)
+    with pytest.raises(RuntimeError if failure else KeyboardInterrupt, match=message):
         namespace["main"]()
 
     expected = [
@@ -118,7 +123,7 @@ def test_async_example_synchronizes_texture_reuse_and_drains_on_exit(monkeypatch
         ("commit", 1),
         ("wait", 0),
     ]
-    if not upload_error:
+    if failure in (None, "drain"):
         expected += [("upload", 0), ("publish", 0, 2), ("commit", 2), ("wait", 2)]
     assert events == expected + [("wait", 1)]
     server.__exit__.assert_called_once()
