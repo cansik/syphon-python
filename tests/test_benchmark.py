@@ -6,6 +6,7 @@ import math
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -77,6 +78,63 @@ def test_metal_run_separates_async_submission_from_completion(tmp_path):
     assert "metal/publish-complete" in rows
     assert "metal/publish-async-submission" in rows
     assert "metal/publish-submission" not in rows
+    for fmt in ("rgba", "bgra"):
+        assert f"metal/upload-publish-{fmt}-sync" in rows
+        assert f"metal/upload-publish-{fmt}-double" in rows
+
+
+@pytest.mark.parametrize("include_finish,expected_ms", [(False, 1), (True, 3)])
+def test_batch_timing_can_include_final_gpu_wait(monkeypatch, include_finish, expected_ms):
+    now = 0
+
+    def operation():
+        nonlocal now
+        now += 1_000_000
+
+    def finish():
+        nonlocal now
+        now += 4_000_000
+
+    monkeypatch.setattr(benchmark.time, "perf_counter_ns", lambda: now)
+    row = benchmark.measure("case", operation, iterations=2, repeats=1, finish=finish, include_finish=include_finish)
+    assert row["ms"] == expected_ms
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+def test_pipeline_waits_before_reuse_and_drains_partial_batches(monkeypatch, depth):
+    busy = set()
+    uploads = []
+    server = Mock()
+    server.command_queue.commandBuffer.side_effect = Mock
+
+    def upload(image, texture):
+        assert texture not in busy
+        uploads.append(texture)
+
+    def publish(texture, *, command_buffer, auto_commit):
+        assert not auto_commit
+        command_buffer.commit.side_effect = lambda: busy.add(texture)
+        command_buffer.status.return_value = benchmark.Metal.MTLCommandBufferStatusCommitted
+        command_buffer.waitUntilCompleted.side_effect = lambda: busy.remove(texture)
+        command_buffer.error.return_value = None
+
+    monkeypatch.setattr(benchmark.image_utils, "copy_image_to_mtl_texture", upload)
+    server.publish_frame_texture.side_effect = publish
+    benchmark.pipeline_case(server, object(), list(range(depth)), "case", {"iterations": 3, "repeats": 1})
+    assert not busy
+    assert uploads == [i % depth for i in range(7)]  # warmup, sample and allocation check
+
+
+def test_failed_publish_still_drains_other_buffers():
+    buffers = [Mock(), Mock()]
+    for buffer in buffers:
+        buffer.status.return_value = benchmark.Metal.MTLCommandBufferStatusCommitted
+    buffers[0].error.return_value = "GPU timeout"
+    buffers[1].error.return_value = None
+    with pytest.raises(RuntimeError, match="GPU timeout"):
+        benchmark.finish_publishes(buffers.copy())
+    for buffer in buffers:
+        buffer.waitUntilCompleted.assert_called_once_with()
 
 
 def report(rows, *, device="Example GPU"):

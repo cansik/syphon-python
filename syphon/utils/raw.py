@@ -5,20 +5,46 @@ import Metal
 _WritableBuffer = TypeVar("_WritableBuffer", bytearray, memoryview)
 
 
+def _has_object_references(view: memoryview) -> bool:
+    # A cast to bytes can hide the underlying array's object references.
+    dtype = getattr(view.obj, "dtype", None)
+    if dtype is not None and hasattr(dtype, "hasobject"):
+        return dtype.hasobject
+    if isinstance(view.obj, bytearray):
+        return False
+    # Other exporters (e.g. ctypes) use the buffer format code O. Skip field names.
+    fmt = memoryview(view.obj).format if view.obj is not None else view.format
+    return any("O" in part for part in fmt.split(":")[::2])
+
+
 def _byte_view(buffer: Any, *, writable: bool = False) -> memoryview:
     view = memoryview(buffer)
     if not view.c_contiguous:
         raise ValueError("Buffer must be C-contiguous")
     if writable and view.readonly:
         raise ValueError("Output buffer must be writable")
+    if writable and _has_object_references(view):
+        raise ValueError("Output buffer must not contain Python object references")
     return view.cast("B")
 
 
-def _read_layout(texture: Any) -> tuple[int, int, int, int]:
+def _read_pixels(texture: Any, buffer: Any, *, snapshot: bool) -> memoryview:
     if texture.pixelFormat() not in (Metal.MTLPixelFormatBGRA8Unorm, Metal.MTLPixelFormatRGBA8Unorm):
         raise Exception("Not correct pixel format (expected MTLPixelFormatBGRA8Unorm or MTLPixelFormatRGBA8Unorm)")
     width, height = texture.width(), texture.height()
-    return width, height, width * 4, width * height * 4
+    row = width * 4
+    size = row * height
+    if snapshot and buffer is None:
+        buffer = bytearray(size)
+    view = _byte_view(buffer, writable=True)
+    if view.nbytes != size:
+        # Preserve the exception type of the 0.2.0 bytes API.
+        error = Exception if snapshot else ValueError
+        raise error(f"Incorrect buffer size (expected: {size}, actual: {view.nbytes})")
+    texture.getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice_(
+        view, row, size, Metal.MTLRegionMake2D(0, 0, width, height), 0, 0
+    )
+    return view
 
 
 def create_mtl_texture(device: Any, width: int, height: int, pixel_format: int = Metal.MTLPixelFormatRGBA8Unorm) -> Any:
@@ -72,13 +98,7 @@ def copy_mtl_texture_to_buffer(texture: Any, buffer: _WritableBuffer) -> _Writab
     For a GPU-written MTLStorageModeManaged texture, first encode synchronizeResource_(texture)
     on a blit command encoder and wait for that command buffer to complete.
     """
-    width, height, row, size = _read_layout(texture)
-    view = _byte_view(buffer, writable=True)
-    if view.nbytes != size:
-        raise ValueError(f"Incorrect buffer size (expected: {size}, actual: {view.nbytes})")
-    texture.getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice_(
-        view, row, size, Metal.MTLRegionMake2D(0, 0, width, height), 0, 0
-    )
+    _read_pixels(texture, buffer, snapshot=False)
     return buffer
 
 
@@ -97,13 +117,4 @@ def copy_mtl_texture_to_bytes(texture: Any, buffer: Optional[Any] = None) -> byt
     - Exception: If the pixel format of the texture is not MTLPixelFormatBGRA8Unorm or MTLPixelFormatRGBA8Unorm.
     - Exception: If the buffer size differs from width * height * 4 bytes.
     """
-    _, _, _, bytes_per_image = _read_layout(texture)
-    if buffer is None:
-        buffer = bytearray(bytes_per_image)
-
-    view = _byte_view(buffer, writable=True)
-    if view.nbytes != bytes_per_image:
-        raise Exception(f"Incorrect buffer size (expected: {bytes_per_image}, actual: {view.nbytes})")
-
-    copy_mtl_texture_to_buffer(texture, view)
-    return bytes(view)
+    return bytes(_read_pixels(texture, buffer, snapshot=True))

@@ -1,6 +1,7 @@
 """Check pixel layout and validation independently of GPU availability."""
 
 import ctypes
+from unittest.mock import Mock
 
 import Metal
 import pytest
@@ -143,6 +144,38 @@ def test_noncontiguous_buffer_is_rejected(writable):
 def test_readonly_output_is_rejected():
     with pytest.raises(ValueError, match="writable"):
         copy_mtl_texture_to_buffer(MemoryTexture(), bytes(24))
+
+
+@pytest.mark.parametrize("read", [copy_mtl_texture_to_buffer, copy_mtl_texture_to_bytes])
+@pytest.mark.parametrize("kind", ["object", "structured", "cast", "ctypes"])
+def test_readback_rejects_object_references_before_native_call(read, kind):
+    texture = MemoryTexture()
+    # Never let a failed guard overwrite real Python object pointers in this test.
+    get_bytes = Mock()
+    texture.getBytes_bytesPerRow_bytesPerImage_fromRegion_mipmapLevel_slice_ = get_bytes
+    if kind == "ctypes":
+        buffer = memoryview((ctypes.py_object * 3)())
+    else:
+        np = pytest.importorskip("numpy")
+        dtype = [("field", object)] if kind == "structured" else object
+        buffer = memoryview(np.empty(3, dtype=dtype))
+        if kind == "cast":
+            buffer = buffer.cast("B")
+    assert buffer.nbytes == len(texture.data)
+    with pytest.raises(ValueError, match="object references"):
+        read(texture, buffer)
+    get_bytes.assert_not_called()
+
+
+def test_bytes_readback_queries_texture_layout_once():
+    texture = MemoryTexture()
+    texture.pixelFormat = Mock(wraps=texture.pixelFormat)
+    texture.width = Mock(wraps=texture.width)
+    texture.height = Mock(wraps=texture.height)
+    assert copy_mtl_texture_to_bytes(texture) == texture.data
+    texture.pixelFormat.assert_called_once_with()
+    texture.width.assert_called_once_with()
+    texture.height.assert_called_once_with()
 
 
 def test_numpy_upload_borrows_contiguous_array_storage():

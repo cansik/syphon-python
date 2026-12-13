@@ -43,16 +43,21 @@ class HostTexture:
         memoryview(buffer).cast("B")[:] = self.pixels
 
 
-def measure(name, operation, *, iterations, repeats, finish=None) -> dict:
+def measure(name, operation, *, iterations, repeats, finish=None, include_finish=False) -> dict:
     def batch(count):
         with objc.autorelease_pool():
             started = time.perf_counter_ns()
-            for _ in range(count):
-                operation()
-            elapsed = (time.perf_counter_ns() - started) / count / 1_000_000
-            if finish is not None:
-                finish()  # GPU completion is outside CPU submission timing.
-        return elapsed
+            try:
+                for _ in range(count):
+                    operation()
+                if not include_finish:
+                    stopped = time.perf_counter_ns()
+            finally:
+                if finish is not None:
+                    finish()
+            if include_finish:
+                stopped = time.perf_counter_ns()
+        return (stopped - started) / count / 1_000_000
 
     batch(min(3, iterations))
     samples = [batch(iterations) for _ in range(repeats)]
@@ -98,6 +103,59 @@ def transfer_cases(label, texture, image, settings, skipped) -> list[dict]:
     return rows
 
 
+def finish_publishes(pending):
+    errors = []
+    for buffer in pending:
+        if buffer.status() >= Metal.MTLCommandBufferStatusCommitted:
+            buffer.waitUntilCompleted()
+            error = buffer.error()
+            if error is not None:
+                errors.append(str(error))
+    pending.clear()
+    if errors:
+        raise RuntimeError("Metal publish failed: " + ", ".join(errors))
+
+
+def check_output(server, expected):
+    output = server.new_frame_image
+    if output.storageMode() == Metal.MTLStorageModeManaged:
+        buffer = server.command_queue.commandBuffer()
+        encoder = buffer.blitCommandEncoder()
+        encoder.synchronizeResource_(output)
+        encoder.endEncoding()
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        if buffer.error() is not None:
+            raise RuntimeError(str(buffer.error()))
+    assert raw.copy_mtl_texture_to_bytes(output) == expected
+
+
+def pipeline_case(server, image, textures, name, settings):
+    """Time NumPy upload through GPU completion, including the last frames in each batch."""
+    pending = []
+    slot = 0
+
+    def upload_and_publish():
+        nonlocal slot
+        # The oldest command buffer owns the next texture when all slots are busy.
+        if len(pending) == len(textures):
+            previous = pending[0]
+            previous.waitUntilCompleted()
+            pending.pop(0)
+            if previous.error() is not None:
+                raise RuntimeError(str(previous.error()))
+        texture = textures[slot]
+        image_utils.copy_image_to_mtl_texture(image, texture)
+        buffer = server.command_queue.commandBuffer()
+        # Submit explicitly so even 0.2.0 waits at the same points in the pipeline.
+        server.publish_frame_texture(texture, command_buffer=buffer, auto_commit=False)
+        pending.append(buffer)
+        buffer.commit()
+        slot = (slot + 1) % len(textures)
+
+    return measure(name, upload_and_publish, finish=lambda: finish_publishes(pending), include_finish=True, **settings)
+
+
 def metal_cases(device, image, settings, skipped) -> list[dict]:
     height, width, _ = image.shape
     texture = raw.create_mtl_texture(device, width, height)
@@ -107,24 +165,16 @@ def metal_cases(device, image, settings, skipped) -> list[dict]:
     with syphon.SyphonMetalServer("Transfer benchmark", device=device, is_private=True) as server:
         pending = []
 
-        def publish(*, manual_submit=False, complete=False):
+        def publish(*, manual_submit=False):
             buffer = server.command_queue.commandBuffer()
             server.publish_frame_texture(texture, command_buffer=buffer, auto_commit=not manual_submit)
             if manual_submit:
-                buffer.commit()
-            if complete:
-                buffer.waitUntilCompleted()
-                if buffer.error() is not None:
-                    raise RuntimeError(str(buffer.error()))
-            else:
                 pending.append(buffer)
-
-        def finish():
-            for buffer in pending:
+                buffer.commit()
+            else:
                 buffer.waitUntilCompleted()
                 if buffer.error() is not None:
                     raise RuntimeError(str(buffer.error()))
-            pending.clear()
 
         def drain_queue():
             # Earlier versions can return while default publishes are still in flight.
@@ -132,26 +182,31 @@ def metal_cases(device, image, settings, skipped) -> list[dict]:
             fence.commit()
             fence.waitUntilCompleted()
 
-        publish(complete=True)
-        output = server.new_frame_image
-        if output.storageMode() == Metal.MTLStorageModeManaged:
-            buffer = server.command_queue.commandBuffer()
-            encoder = buffer.blitCommandEncoder()
-            encoder.synchronizeResource_(output)
-            encoder.endEncoding()
-            buffer.commit()
-            buffer.waitUntilCompleted()
+        publish()
         expected = image[:, :, [2, 1, 0, 3]].tobytes()
-        assert raw.copy_mtl_texture_to_bytes(output) == expected
+        check_output(server, expected)
         rows.append(
             measure(
                 "metal/publish-default", lambda: server.publish_frame_texture(texture), finish=drain_queue, **settings
             )
         )
-        rows.append(measure("metal/publish-complete", lambda: publish(complete=True), **settings))
+        rows.append(measure("metal/publish-complete", publish, **settings))
         rows.append(
-            measure("metal/publish-async-submission", lambda: publish(manual_submit=True), finish=finish, **settings)
+            measure(
+                "metal/publish-async-submission",
+                lambda: publish(manual_submit=True),
+                finish=lambda: finish_publishes(pending),
+                **settings,
+            )
         )
+        for label, fmt in (("rgba", Metal.MTLPixelFormatRGBA8Unorm), ("bgra", Metal.MTLPixelFormatBGRA8Unorm)):
+            first = texture if label == "rgba" else raw.create_mtl_texture(device, width, height, fmt)
+            second = raw.create_mtl_texture(device, width, height, fmt)
+            if first is None or second is None:
+                raise RuntimeError("Could not allocate the pipeline textures")
+            for mode, textures in (("sync", [first]), ("double", [first, second])):
+                rows.append(pipeline_case(server, image, textures, f"metal/upload-publish-{label}-{mode}", settings))
+                check_output(server, expected if label == "rgba" else image.tobytes())
     return rows
 
 
@@ -260,7 +315,15 @@ def compare_reports(current: dict, previous: dict) -> tuple[list[dict], list[str
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=(
+            "The metal/upload-publish cases time NumPy uploads and publishing through GPU completion. "
+            "The sync cases wait after each frame. The double cases alternate between two textures "
+            "and wait before reusing each one. The metal/publish-async-submission timer stops "
+            "before the final GPU wait."
+        ),
+    )
     parser.add_argument("--width", type=positive_int, default=3840)
     parser.add_argument("--height", type=positive_int, default=2160)
     parser.add_argument("--iterations", type=positive_int, default=30)
