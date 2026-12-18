@@ -62,19 +62,20 @@ with syphon.SyphonMetalServer("Demo") as server, syphon.SyphonServerDirectory() 
     # create a texture on the server's Metal device
     texture = create_mtl_texture(server.device, 512, 512)
 
-    # create an opaque red RGBA image
     texture_data = np.zeros((512, 512, 4), dtype=np.uint8)
-    texture_data[:, :, 0] = 255  # fill red
-    texture_data[:, :, 3] = 255  # fill alpha
+    texture_data[:, :, 3] = 255  # opaque alpha channel
+    frame_number = 0
 
     try:
         while True:
-            # copy the image onto the texture and publish it
+            texture_data[:, :, 0] = frame_number % 256  # red
+            frame_number += 1
             copy_image_to_mtl_texture(texture_data, texture)
             server.publish_frame_texture(texture)
 
             # process discovery requests without opening a window
             directory.update_run_loop()
+
             time.sleep(1 / 60)
     except KeyboardInterrupt:
         pass
@@ -127,7 +128,7 @@ The wheel includes the Syphon framework for both Apple Silicon and Intel. The so
 the framework sources, so it can also be built without cloning the repository:
 
 ```bash
-python -m pip install ./dist/syphon_python-0.2.0.tar.gz
+python -m pip install ./dist/syphon_python-0.3.0.tar.gz
 ```
 
 If you change the native framework sources during development, rebuild the editable installation with:
@@ -175,6 +176,15 @@ uv run ruff format --check .
 
 # apply formatting
 uv run ruff format .
+```
+
+### Benchmarks
+
+From a development checkout, save a run before changing the library and compare it with a later run:
+
+```bash
+uv run --extra numpy python -m scripts.benchmark --output benchmark-results/before.json
+uv run --extra numpy python -m scripts.benchmark --compare benchmark-results/before.json --output benchmark-results/after.json
 ```
 
 ### Generate Documentation
